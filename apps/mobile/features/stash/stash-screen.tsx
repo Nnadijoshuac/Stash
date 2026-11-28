@@ -1,5 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ActivityIndicator, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import {
+  ActivityIndicator,
+  Linking,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native'
 import Animated, {
   Easing,
   FadeInDown,
@@ -11,7 +21,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated'
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { Image } from 'expo-image'
 import * as Haptics from 'expo-haptics'
 import Clipboard from '@react-native-clipboard/clipboard'
@@ -28,16 +38,22 @@ import {
   buildWithdrawTransaction,
   fetchRule,
   formatUsd,
+  readBalances,
   ruleAmount,
-  stashAccountAddress,
   stashedSignatures,
-  tokenBalance,
-  usdcAccount,
   type Rule,
 } from '@/lib/stash'
 import { preparePaymentAlerts, usePaymentAlerts } from '@/features/stash/use-payment-alerts'
 import { renderStashWidget } from '@/features/widget/stash-widget'
-import { WIDGET_NAMES, makeSnapshot, nextToStash, ruleSentence, stockNames, writeSnapshot } from '@/features/widget/widget-data'
+import {
+  WIDGET_NAMES,
+  makeSnapshot,
+  nextToStash,
+  ruleSentence,
+  stockNames,
+  writeSnapshot,
+} from '@/features/widget/widget-data'
+import { GenieSheet, useOrigin, type Origin, type ViewRef } from '@/features/stash/genie-sheet'
 import { formatError } from '@/utils/format-error'
 import { ellipsify } from '@/utils/ellipsify'
 
@@ -45,7 +61,10 @@ const SHARES = [1000, 2000, 3000, 5000]
 const splat = require('@/assets/images/splat.png')
 const outlineOrange = require('@/assets/brand/splat-outline-orange.png')
 const explorer = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`
-const rise = (i: number) => FadeInDown.delay(60 + i * 80).duration(520).easing(Easing.bezier(0.2, 0.8, 0.2, 1))
+const rise = (i: number) =>
+  FadeInDown.delay(60 + i * 80)
+    .duration(520)
+    .easing(Easing.bezier(0.2, 0.8, 0.2, 1))
 
 type Toast = { text: string; ok: boolean; sig?: string }
 
@@ -106,6 +125,22 @@ function Home({ owner }: { owner: PublicKey }) {
   const [toast, setToast] = useState<Toast | null>(null)
   const [ruleOpen, setRuleOpen] = useState(false)
   const [accountOpen, setAccountOpen] = useState(false)
+  const [ruleOrigin, setRuleOrigin] = useState<Origin | null>(null)
+  const [accountOrigin, setAccountOrigin] = useState<Origin | null>(null)
+  const [accountRef, measureAccount] = useOrigin()
+  const [ruleTileRef, measureRuleTile] = useOrigin()
+  const [ruleCardRef, measureRuleCard] = useOrigin()
+  const [setRuleRef, measureSetRule] = useOrigin()
+
+  // Each sheet grows out of the button that opened it.
+  async function openRule(measure: () => Promise<Origin | null>) {
+    setRuleOrigin(await measure())
+    setRuleOpen(true)
+  }
+  async function openAccount() {
+    setAccountOrigin(await measureAccount())
+    setAccountOpen(true)
+  }
 
   useEffect(() => {
     void preparePaymentAlerts()
@@ -114,18 +149,21 @@ function Home({ owner }: { owner: PublicKey }) {
   const rule = useQuery({ queryKey: ['rule', key], queryFn: () => fetchRule(connection, owner) })
   const balances = useQuery({
     queryKey: ['balances', key],
-    queryFn: async () => ({
-      wallet: await tokenBalance(connection, usdcAccount(owner)),
-      stashed: await tokenBalance(connection, await stashAccountAddress(owner)),
-      sol: await connection.getBalance(owner, 'confirmed'),
-    }),
+    queryFn: () => readBalances(connection, owner),
     refetchInterval: 15_000,
   })
   const payments = useQuery({
     queryKey: ['payments', key],
     queryFn: async () => {
       const list = await listPayments(connection, owner)
-      return { list, stashed: await stashedSignatures(connection, owner, list.map((p) => p.signature)) }
+      return {
+        list,
+        stashed: await stashedSignatures(
+          connection,
+          owner,
+          list.map((p) => p.signature),
+        ),
+      }
     },
     refetchInterval: 15_000,
   })
@@ -134,7 +172,14 @@ function Home({ owner }: { owner: PublicKey }) {
   // Keep the home screen widgets in step with what the app sees.
   useEffect(() => {
     if (Platform.OS !== 'android' || !balances.data || !payments.data || rule.isLoading) return
-    const snap = makeSnapshot(key, balances.data.stashed, balances.data.wallet, payments.data.list, payments.data.stashed, rule.data ?? null)
+    const snap = makeSnapshot(
+      key,
+      balances.data.stashed,
+      balances.data.wallet,
+      payments.data.list,
+      payments.data.stashed,
+      rule.data ?? null,
+    )
     void writeSnapshot(snap)
       .then(() =>
         Promise.all(
@@ -143,7 +188,7 @@ function Home({ owner }: { owner: PublicKey }) {
           ),
         ),
       )
-      .catch(() => {})
+      .catch((e) => console.warn('Widget update failed', e))
   }, [key, balances.data, payments.data, rule.data, rule.isLoading])
 
   const say = (t: Toast) => setToast(t)
@@ -152,7 +197,12 @@ function Home({ owner }: { owner: PublicKey }) {
     say({ text: formatError(e), ok: false })
   }
 
-  async function send(transaction: VersionedTransaction, minContextSlot: number, blockhash: string, lastValidBlockHeight: number) {
+  async function send(
+    transaction: VersionedTransaction,
+    minContextSlot: number,
+    blockhash: string,
+    lastValidBlockHeight: number,
+  ) {
     const sig = await signAndSendTransactions(transaction, minContextSlot)
     const result = await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, 'confirmed')
     if (result.value.err) throw new Error(`Solana refused it: ${JSON.stringify(result.value.err)}`)
@@ -203,18 +253,27 @@ function Home({ owner }: { owner: PublicKey }) {
       <ScrollView
         contentContainerStyle={s.homeScroll}
         refreshControl={
-          <RefreshControl refreshing={balances.isRefetching && !balances.isLoading} onRefresh={() => void refreshAll()} colors={[colors.orange]} />
+          <RefreshControl
+            refreshing={balances.isRefetching && !balances.isLoading}
+            onRefresh={() => void refreshAll()}
+            colors={[colors.orange]}
+          />
         }
       >
         <View style={s.topBar}>
-          <Pressable style={({ pressed }) => [s.accountPill, pressed && s.pressed]} onPress={() => setAccountOpen(true)}>
-            <Image source={splat} style={s.avatar} />
-            <View>
-              <Text style={s.accountText}>{ellipsify(key, 4, '…')}</Text>
-              <Text style={s.accountNet}>Solana devnet</Text>
-            </View>
-            <Text style={s.caret}>⌄</Text>
-          </Pressable>
+          <View ref={accountRef} collapsable={false}>
+            <Pressable
+              style={({ pressed }) => [s.accountPill, pressed && s.pressed]}
+              onPress={() => void openAccount()}
+            >
+              <Image source={splat} style={s.avatar} />
+              <View>
+                <Text style={s.accountText}>{ellipsify(key, 4, '…')}</Text>
+                <Text style={s.accountNet}>Solana devnet</Text>
+              </View>
+              <Text style={s.caret}>⌄</Text>
+            </Pressable>
+          </View>
         </View>
 
         <Animated.View entering={rise(0)} style={s.hero}>
@@ -222,17 +281,29 @@ function Home({ owner }: { owner: PublicKey }) {
           <Text style={s.heroValue} adjustsFontSizeToFit numberOfLines={1}>
             {shownStash}
           </Text>
-          <Text style={s.heroSub}>{balances.data ? `${formatUsd(balances.data.wallet)} in your wallet` : 'Reading your wallet…'}</Text>
+          <Text style={s.heroSub}>
+            {balances.data ? `${formatUsd(balances.data.wallet)} in your wallet` : 'Reading your wallet…'}
+          </Text>
         </Animated.View>
 
         <Animated.View entering={rise(1)} style={s.actions}>
           <RoundAction glyph="↓" label="Receive" onPress={copyAddress} />
-          <RoundAction glyph="%" label="Rule" onPress={() => setRuleOpen(true)} />
-          <RoundAction glyph="↑" label="Move back" disabled={stashedUnits === 0n} onPress={() => withdraw(stashedUnits).catch(fail)} />
+          <View ref={ruleTileRef} collapsable={false}>
+            <RoundAction glyph="%" label="Rule" onPress={() => void openRule(measureRuleTile)} />
+          </View>
+          <RoundAction
+            glyph="↑"
+            label="Move back"
+            disabled={stashedUnits === 0n}
+            onPress={() => withdraw(stashedUnits).catch(fail)}
+          />
         </Animated.View>
 
         {lowSol ? (
-          <Pressable style={s.banner} onPress={() => Linking.openURL(`https://faucet.solana.com/?walletAddress=${key}`)}>
+          <Pressable
+            style={s.banner}
+            onPress={() => Linking.openURL(`https://faucet.solana.com/?walletAddress=${key}`)}
+          >
             <Text style={s.bannerText}>Your wallet needs a little devnet SOL for fees.</Text>
             <Text style={s.bannerLink}>Get SOL</Text>
           </Pressable>
@@ -243,15 +314,19 @@ function Home({ owner }: { owner: PublicKey }) {
             loading={rule.isLoading || payments.isLoading}
             rule={rule.data ?? null}
             next={next}
-            onSetRule={() => setRuleOpen(true)}
+            onSetRule={() => void openRule(measureSetRule)}
+            setRuleRef={setRuleRef}
             onStash={() => (next ? stash(next).catch(fail) : Promise.resolve())}
             onCopy={copyAddress}
           />
         </Animated.View>
 
         {rule.data ? (
-          <Animated.View entering={rise(3)}>
-            <Pressable style={({ pressed }) => [s.ruleCard, pressed && s.pressed]} onPress={() => setRuleOpen(true)}>
+          <Animated.View entering={rise(3)} ref={ruleCardRef} collapsable={false}>
+            <Pressable
+              style={({ pressed }) => [s.ruleCard, pressed && s.pressed]}
+              onPress={() => void openRule(measureRuleCard)}
+            >
               <View style={{ flex: 1 }}>
                 <Text style={s.ruleEyebrow}>Your rule</Text>
                 <Text style={s.ruleText}>{ruleSentence(rule.data)}</Text>
@@ -281,9 +356,15 @@ function Home({ owner }: { owner: PublicKey }) {
 
       <ToastView toast={toast} onDone={() => setToast(null)} />
 
-      <RuleSheet open={ruleOpen} saved={rule.data ?? null} onClose={() => setRuleOpen(false)} onSave={(r) => saveRule(r).catch(fail)} />
+      <RuleSheet
+        open={ruleOpen}
+        origin={ruleOrigin}
+        saved={rule.data ?? null}
+        onClose={() => setRuleOpen(false)}
+        onSave={(r) => saveRule(r).catch(fail)}
+      />
 
-      <Sheet open={accountOpen} onClose={() => setAccountOpen(false)} title="Wallet">
+      <GenieSheet open={accountOpen} origin={accountOrigin} onClose={() => setAccountOpen(false)} title="Wallet">
         <Text style={s.address} selectable>
           {key}
         </Text>
@@ -305,7 +386,10 @@ function Home({ owner }: { owner: PublicKey }) {
             }}
           />
         ) : null}
-        <SheetRow label="View on explorer" onPress={() => Linking.openURL(`https://explorer.solana.com/address/${key}?cluster=devnet`)} />
+        <SheetRow
+          label="View on explorer"
+          onPress={() => Linking.openURL(`https://explorer.solana.com/address/${key}?cluster=devnet`)}
+        />
         <SheetRow
           label="Disconnect"
           danger
@@ -314,7 +398,7 @@ function Home({ owner }: { owner: PublicKey }) {
             void disconnect()
           }}
         />
-      </Sheet>
+      </GenieSheet>
     </View>
   )
 }
@@ -351,9 +435,11 @@ function NextStep({
   rule,
   next,
   onSetRule,
+  setRuleRef,
   onStash,
   onCopy,
 }: {
+  setRuleRef: RefObject<ViewRef | null>
   loading: boolean
   rule: Rule | null
   next: Payment | null
@@ -368,7 +454,9 @@ function NextStep({
         <Drift />
         <Text style={s.payEyebrow}>Start here</Text>
         <Text style={s.payTitle}>Choose your slice</Text>
-        <Breathing title="Set your rule" onPress={async () => onSetRule()} />
+        <View ref={setRuleRef} collapsable={false}>
+          <Breathing title="Set your rule" onPress={async () => onSetRule()} />
+        </View>
       </View>
     )
   }
@@ -414,7 +502,10 @@ function Breathing({ title, onPress }: { title: string; onPress: () => Promise<v
   useEffect(() => {
     t.value = withRepeat(withTiming(1, { duration: 1200, easing: Easing.inOut(Easing.sin) }), -1, true)
   }, [t])
-  const halo = useAnimatedStyle(() => ({ opacity: 0.25 + t.value * 0.35, transform: [{ scaleX: 1 + t.value * 0.03 }, { scaleY: 1 + t.value * 0.18 }] }))
+  const halo = useAnimatedStyle(() => ({
+    opacity: 0.25 + t.value * 0.35,
+    transform: [{ scaleX: 1 + t.value * 0.03 }, { scaleY: 1 + t.value * 0.18 }],
+  }))
   return (
     <View style={{ marginTop: 18 }}>
       <Animated.View style={[s.halo, halo]} />
@@ -426,10 +517,18 @@ function Breathing({ title, onPress }: { title: string; onPress: () => Promise<v
 function ActivityRow({ payment, stashed, rule }: { payment: Payment; stashed: boolean; rule: Rule | null }) {
   const slice = rule ? ruleAmount(payment.amountUsdc, rule.stashBps) : 0n
   const when = payment.blockTime
-    ? new Date(payment.blockTime * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    ? new Date(payment.blockTime * 1000).toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
     : 'Just now'
   return (
-    <Pressable style={({ pressed }) => [s.activity, pressed && { opacity: 0.6 }]} onPress={() => Linking.openURL(explorer(payment.signature))}>
+    <Pressable
+      style={({ pressed }) => [s.activity, pressed && { opacity: 0.6 }]}
+      onPress={() => Linking.openURL(explorer(payment.signature))}
+    >
       <View style={[s.activityIcon, stashed && { backgroundColor: colors.goodBg }]}>
         <Text style={[s.activityGlyph, stashed && { color: colors.good }]}>{stashed ? '✓' : '↓'}</Text>
       </View>
@@ -450,7 +549,19 @@ function ActivityRow({ payment, stashed, rule }: { payment: Payment; stashed: bo
   )
 }
 
-function RuleSheet({ open, saved, onClose, onSave }: { open: boolean; saved: Rule | null; onClose: () => void; onSave: (r: Rule) => Promise<void> }) {
+function RuleSheet({
+  open,
+  origin,
+  saved,
+  onClose,
+  onSave,
+}: {
+  open: boolean
+  origin: Origin | null
+  saved: Rule | null
+  onClose: () => void
+  onSave: (r: Rule) => Promise<void>
+}) {
   const [share, setShare] = useState(2000)
   const [picked, setPicked] = useState<string[]>([STOCKS[0].mint])
 
@@ -477,7 +588,7 @@ function RuleSheet({ open, saved, onClose, onSave }: { open: boolean; saved: Rul
   }
 
   return (
-    <Sheet open={open} onClose={onClose} title="Your rule">
+    <GenieSheet open={open} origin={origin} onClose={onClose} title="Your rule">
       <Text style={s.sheetLabel}>How much of every payment</Text>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {SHARES.map((bps) => (
@@ -516,29 +627,18 @@ function RuleSheet({ open, saved, onClose, onSave }: { open: boolean; saved: Rul
         <Button title={saved ? 'Update rule' : 'Save rule'} onPress={() => onSave(next)} />
       )}
       <Text style={s.fine}>On devnet the slice goes to a USDC account only your wallet controls.</Text>
-    </Sheet>
+    </GenieSheet>
   )
 }
 
 function Pill({ label, on, onPress, grow }: { label: string; on: boolean; onPress: () => void; grow?: boolean }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [s.pill, grow && { flex: 1 }, on && s.pillOn, pressed && s.pressed]}>
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [s.pill, grow && { flex: 1 }, on && s.pillOn, pressed && s.pressed]}
+    >
       <Text style={[s.pillText, on && { color: colors.onNavy }]}>{label}</Text>
     </Pressable>
-  )
-}
-
-function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
-  const insets = useSafeAreaInsets()
-  return (
-    <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <Pressable style={s.scrim} onPress={onClose} />
-      <View style={[s.sheet, { paddingBottom: insets.bottom + 20 }]}>
-        <View style={s.grabber} />
-        <Text style={s.sheetTitle}>{title}</Text>
-        {children}
-      </View>
-    </Modal>
   )
 }
 
@@ -550,7 +650,17 @@ function SheetRow({ label, onPress, danger }: { label: string; onPress: () => vo
   )
 }
 
-function RoundAction({ glyph, label, onPress, disabled }: { glyph: string; label: string; onPress: () => void; disabled?: boolean }) {
+function RoundAction({
+  glyph,
+  label,
+  onPress,
+  disabled,
+}: {
+  glyph: string
+  label: string
+  onPress: () => void
+  disabled?: boolean
+}) {
   return (
     <Pressable
       disabled={disabled}
@@ -581,7 +691,10 @@ function Button({ title, onPress }: { title: string; onPress: () => Promise<void
           setBusy(false)
         }
       }}
-      style={({ pressed }) => [s.button, pressed && { transform: [{ scale: 0.97 }], backgroundColor: colors.orangePress }]}
+      style={({ pressed }) => [
+        s.button,
+        pressed && { transform: [{ scale: 0.97 }], backgroundColor: colors.orangePress },
+      ]}
     >
       {busy ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>{title}</Text>}
     </Pressable>
@@ -613,12 +726,33 @@ const s = StyleSheet.create({
   pressed: { transform: [{ scale: 0.96 }] },
 
   // Welcome
-  welcome: { flex: 1, paddingHorizontal: 24, paddingTop: 16, paddingBottom: 20, justifyContent: 'space-between', alignItems: 'center' },
+  welcome: {
+    flex: 1,
+    paddingHorizontal: 24,
+    paddingTop: 16,
+    paddingBottom: 20,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   brandName: { fontFamily: font.regular, fontSize: 17, color: colors.text, letterSpacing: -0.4 },
   titleRow: { flexDirection: 'row', alignItems: 'center' },
-  welcomeTitle: { fontFamily: font.light, fontSize: 44, lineHeight: 50, letterSpacing: -1.8, color: colors.text, textAlign: 'center' },
-  welcomeBody: { fontFamily: font.regular, fontSize: 16, lineHeight: 24, color: colors.muted, textAlign: 'center', maxWidth: 290 },
+  welcomeTitle: {
+    fontFamily: font.light,
+    fontSize: 44,
+    lineHeight: 50,
+    letterSpacing: -1.8,
+    color: colors.text,
+    textAlign: 'center',
+  },
+  welcomeBody: {
+    fontFamily: font.regular,
+    fontSize: 16,
+    lineHeight: 24,
+    color: colors.muted,
+    textAlign: 'center',
+    maxWidth: 290,
+  },
   fine: { fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: colors.muted, textAlign: 'center' },
 
   // Home
@@ -648,23 +782,63 @@ const s = StyleSheet.create({
 
   actions: { flexDirection: 'row', justifyContent: 'center', gap: 28, marginBottom: 26 },
   roundAction: { alignItems: 'center', gap: 8, minWidth: 64 },
-  roundIcon: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  roundIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   roundGlyph: { fontFamily: font.regular, fontSize: 22, color: colors.text },
   roundLabel: { fontFamily: font.regular, fontSize: 13, color: colors.text, letterSpacing: -0.2 },
 
-  banner: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.peach, borderRadius: 20, padding: 14, marginBottom: 12 },
+  banner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.peach,
+    borderRadius: 20,
+    padding: 14,
+    marginBottom: 12,
+  },
   bannerText: { flex: 1, fontFamily: font.regular, fontSize: 13, color: colors.text },
   bannerLink: { fontFamily: font.medium, fontSize: 13, color: colors.orange },
 
   payCard: { backgroundColor: colors.navy, borderRadius: 32, padding: 24, marginBottom: 12, overflow: 'hidden' },
-  drift: { position: 'absolute', width: 280, height: 266, right: -80, top: -90, opacity: 0.55 },
+  drift: { position: 'absolute', width: 260, height: 247, right: -120, top: -110, opacity: 0.4 },
   payEyebrow: { fontFamily: font.regular, fontSize: 15, color: colors.onNavyMuted, letterSpacing: -0.3 },
   payTitle: { fontFamily: font.light, fontSize: 32, letterSpacing: -1.2, color: colors.onNavy, marginTop: 4 },
   payAmount: { fontFamily: font.light, fontSize: 48, letterSpacing: -1.9, color: colors.onNavy, marginTop: 2 },
-  halo: { position: 'absolute', left: 6, right: 6, top: 2, bottom: 2, borderRadius: 100, backgroundColor: colors.orange },
+  halo: {
+    position: 'absolute',
+    left: 6,
+    right: 6,
+    top: 2,
+    bottom: 2,
+    borderRadius: 100,
+    backgroundColor: colors.orange,
+  },
 
-  calmCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.surface, borderRadius: 24, padding: 16, paddingLeft: 20, marginBottom: 12 },
-  ruleCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.peach, borderRadius: 24, padding: 16, paddingLeft: 20 },
+  calmCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.surface,
+    borderRadius: 24,
+    padding: 16,
+    paddingLeft: 20,
+    marginBottom: 12,
+  },
+  ruleCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.peach,
+    borderRadius: 24,
+    padding: 16,
+    paddingLeft: 20,
+  },
   ruleEyebrow: { fontFamily: font.regular, fontSize: 13, color: colors.peachText },
   ruleEyebrow2: { fontFamily: font.regular, fontSize: 13, color: colors.muted },
   ruleText: { fontFamily: font.regular, fontSize: 16, color: colors.text, marginTop: 3, letterSpacing: -0.3 },
@@ -674,28 +848,50 @@ const s = StyleSheet.create({
   sectionTitle: { fontFamily: font.regular, fontSize: 15, color: colors.muted, marginTop: 26, marginBottom: 4 },
   empty: { fontFamily: font.regular, fontSize: 14, color: colors.muted, paddingVertical: 16 },
   activity: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 11 },
-  activityIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  activityIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   activityGlyph: { fontFamily: font.regular, fontSize: 18, color: colors.text },
   rowTitle: { fontFamily: font.regular, fontSize: 16, color: colors.text, letterSpacing: -0.3 },
   rowSub: { fontFamily: font.regular, fontSize: 13, color: colors.muted, marginTop: 2 },
 
   // Sheets
-  scrim: { flex: 1, backgroundColor: 'rgba(17,20,28,0.45)' },
-  sheet: { backgroundColor: colors.bg, borderTopLeftRadius: 32, borderTopRightRadius: 32, paddingHorizontal: 20, paddingTop: 10, gap: 14 },
-  grabber: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#dfe1e7', marginBottom: 4 },
-  sheetTitle: { fontFamily: font.regular, fontSize: 26, letterSpacing: -0.8, color: colors.text },
   sheetLabel: { fontFamily: font.regular, fontSize: 14, color: colors.muted, marginTop: 4 },
-  pill: { backgroundColor: colors.surface, borderRadius: 100, paddingHorizontal: 18, paddingVertical: 12, alignItems: 'center' },
+  pill: {
+    backgroundColor: colors.surface,
+    borderRadius: 100,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
   pillOn: { backgroundColor: colors.navy },
   pillText: { fontFamily: font.regular, fontSize: 16, color: colors.text, letterSpacing: -0.3 },
-  previewCard: { backgroundColor: colors.peach, borderRadius: 24, paddingHorizontal: 20, paddingVertical: 18, marginTop: 6 },
+  previewCard: {
+    backgroundColor: colors.peach,
+    borderRadius: 24,
+    paddingHorizontal: 20,
+    paddingVertical: 18,
+    marginTop: 6,
+  },
   previewText: { fontFamily: font.light, fontSize: 30, letterSpacing: -1, color: colors.text, marginTop: 4 },
   address: { fontFamily: font.regular, fontSize: 13, color: colors.muted, lineHeight: 19 },
   sheetRow: { paddingVertical: 16, paddingHorizontal: 4, borderRadius: 12 },
   sheetRowText: { fontFamily: font.regular, fontSize: 17, color: colors.text, letterSpacing: -0.3 },
 
   // Buttons
-  button: { backgroundColor: colors.orange, borderRadius: 100, minHeight: 54, paddingHorizontal: 24, alignItems: 'center', justifyContent: 'center' },
+  button: {
+    backgroundColor: colors.orange,
+    borderRadius: 100,
+    minHeight: 54,
+    paddingHorizontal: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   buttonText: { fontFamily: font.regular, fontSize: 16, color: '#fff', letterSpacing: -0.3 },
 
   // Toast

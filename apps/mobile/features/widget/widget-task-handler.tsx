@@ -16,7 +16,8 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
     const fresh = await fetchSnapshot(saved.owner)
     await writeSnapshot(fresh)
     props.renderWidget(renderStashWidget(widgetName, fresh, { width, height }))
-  } catch {
+  } catch (e) {
     // Offline or the RPC is busy: the saved copy stays up.
+    console.warn('Widget refresh failed', e)
   }
 }
