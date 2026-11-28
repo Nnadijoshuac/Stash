@@ -8,17 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Connection, PublicKey } from '@solana/web3.js'
 import { AppConfig } from '@/constants/app-config'
 import { listPayments, type Payment } from '@/lib/payments'
-import {
-  STOCKS,
-  fetchRule,
-  formatUsd,
-  ruleAmount,
-  stashAccountAddress,
-  stashedSignatures,
-  tokenBalance,
-  usdcAccount,
-  type Rule,
-} from '@/lib/stash'
+import { STOCKS, fetchRule, formatUsd, readBalances, ruleAmount, stashedSignatures, type Rule } from '@/lib/stash'
 
 /** Names match the widgets in app.json's react-native-android-widget plugin. */
 export const WIDGET_NAMES = ['Stash', 'StashSmall'] as const
@@ -33,7 +23,13 @@ export interface WidgetSnapshot {
   rule: string | null
 }
 
-export const EMPTY_SNAPSHOT: WidgetSnapshot = { owner: null, stashed: '$0.00', wallet: '$0.00', pending: null, rule: null }
+export const EMPTY_SNAPSHOT: WidgetSnapshot = {
+  owner: null,
+  stashed: '$0.00',
+  wallet: '$0.00',
+  pending: null,
+  rule: null,
+}
 
 export function stockNames(rule: Rule): string {
   return rule.basket.map((b) => STOCKS.find((s) => s.mint === b.mint)?.tracks ?? 'a stock').join(' and ')
@@ -62,7 +58,10 @@ export function makeSnapshot(
     owner,
     stashed: formatUsd(stashedUnits),
     wallet: formatUsd(walletUnits),
-    pending: next && rule ? { amount: formatUsd(next.amountUsdc), slice: formatUsd(ruleAmount(next.amountUsdc, rule.stashBps)) } : null,
+    pending:
+      next && rule
+        ? { amount: formatUsd(next.amountUsdc), slice: formatUsd(ruleAmount(next.amountUsdc, rule.stashBps)) }
+        : null,
     rule: rule ? ruleSentence(rule) : null,
   }
 }
@@ -84,12 +83,16 @@ export async function writeSnapshot(s: WidgetSnapshot) {
 export async function fetchSnapshot(ownerAddress: string): Promise<WidgetSnapshot> {
   const connection = new Connection(AppConfig.network.url, 'confirmed')
   const owner = new PublicKey(ownerAddress)
-  const [rule, wallet, stashedUnits, payments] = await Promise.all([
+  // Three reads in parallel; balances are one batched call (readBalances).
+  const [rule, balances, payments] = await Promise.all([
     fetchRule(connection, owner),
-    tokenBalance(connection, usdcAccount(owner)),
-    stashAccountAddress(owner).then((a) => tokenBalance(connection, a)),
+    readBalances(connection, owner),
     listPayments(connection, owner, 10),
   ])
-  const done = await stashedSignatures(connection, owner, payments.map((p) => p.signature))
-  return makeSnapshot(ownerAddress, stashedUnits, wallet, payments, done, rule)
+  const done = await stashedSignatures(
+    connection,
+    owner,
+    payments.map((p) => p.signature),
+  )
+  return makeSnapshot(ownerAddress, balances.stashed, balances.wallet, payments, done, rule)
 }

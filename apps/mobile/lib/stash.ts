@@ -57,11 +57,21 @@ function paymentId(signature: string): Buffer {
   return raw.subarray(0, 32)
 }
 
+// Finding a PDA hashes in a loop until it lands off the curve. The app checks
+// the same receipts every 15 seconds, so each address is worked out once.
+const receiptCache = new Map<string, PublicKey>()
+
 export function receiptPda(owner: PublicKey, signature: string): PublicKey {
-  return PublicKey.findProgramAddressSync(
-    [Buffer.from('stash'), owner.toBuffer(), paymentId(signature)],
-    STASH_PROGRAM_ID,
-  )[0]
+  const key = owner.toBase58() + signature
+  let pda = receiptCache.get(key)
+  if (!pda) {
+    pda = PublicKey.findProgramAddressSync(
+      [Buffer.from('stash'), owner.toBuffer(), paymentId(signature)],
+      STASH_PROGRAM_ID,
+    )[0]
+    receiptCache.set(key, pda)
+  }
+  return pda
 }
 
 /**
@@ -174,12 +184,21 @@ async function legacyTransaction(
   connection: Connection,
   payer: PublicKey,
   instructions: TransactionInstruction[],
-): Promise<{ transaction: VersionedTransaction; minContextSlot: number; blockhash: string; lastValidBlockHeight: number }> {
+): Promise<{
+  transaction: VersionedTransaction
+  minContextSlot: number
+  blockhash: string
+  lastValidBlockHeight: number
+}> {
   const {
     context: { slot: minContextSlot },
     value: { blockhash, lastValidBlockHeight },
   } = await connection.getLatestBlockhashAndContext('confirmed')
-  const message = new TransactionMessage({ payerKey: payer, recentBlockhash: blockhash, instructions }).compileToLegacyMessage()
+  const message = new TransactionMessage({
+    payerKey: payer,
+    recentBlockhash: blockhash,
+    instructions,
+  }).compileToLegacyMessage()
   return { transaction: new VersionedTransaction(message), minContextSlot, blockhash, lastValidBlockHeight }
 }
 
@@ -231,14 +250,44 @@ export async function buildWithdrawTransaction(connection: Connection, owner: Pu
   ])
 }
 
-/** Which of these payments already have a receipt on chain. */
+// A receipt, once written, is never closed, so a payment seen as stashed stays
+// stashed. Only the ones not yet stashed are asked about again.
+const knownStashed = new Set<string>()
+
+/** Which of these payments already have a receipt on chain. One RPC call, at most. */
 export async function stashedSignatures(connection: Connection, owner: PublicKey, signatures: string[]) {
-  if (signatures.length === 0) return new Set<string>()
-  const infos = await connection.getMultipleAccountsInfo(
-    signatures.map((s) => receiptPda(owner, s)),
+  const me = owner.toBase58()
+  const open = signatures.filter((s) => !knownStashed.has(me + s))
+  if (open.length > 0) {
+    const infos = await connection.getMultipleAccountsInfo(
+      open.map((s) => receiptPda(owner, s)),
+      'confirmed',
+    )
+    open.forEach((s, i) => {
+      if (infos[i]?.owner.equals(STASH_PROGRAM_ID)) knownStashed.add(me + s)
+    })
+  }
+  return new Set(signatures.filter((s) => knownStashed.has(me + s)))
+}
+
+/** An SPL token account's amount: a little-endian u64 at byte 64. */
+function tokenAmount(data: Buffer | Uint8Array | undefined): bigint {
+  if (!data || data.length < 72) return 0n
+  return Buffer.from(data).readBigUInt64LE(64)
+}
+
+/**
+ * Wallet USDC, stashed USDC and SOL for fees, in one round trip: a single
+ * getMultipleAccountsInfo over the wallet's USDC account, its stash account
+ * and the wallet itself, instead of three separate calls.
+ */
+export async function readBalances(connection: Connection, owner: PublicKey) {
+  const stash = await stashAccountAddress(owner)
+  const [wallet, stashed, self] = await connection.getMultipleAccountsInfo(
+    [usdcAccount(owner), stash, owner],
     'confirmed',
   )
-  return new Set(signatures.filter((_, i) => infos[i]?.owner.equals(STASH_PROGRAM_ID)))
+  return { wallet: tokenAmount(wallet?.data), stashed: tokenAmount(stashed?.data), sol: self?.lamports ?? 0 }
 }
 
 export async function tokenBalance(connection: Connection, account: PublicKey): Promise<bigint> {

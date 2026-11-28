@@ -223,6 +223,43 @@ Phantom, or the Fake Wallet on an emulator). On devnet it:
 Why a phone: payments arrive when you're not at a desk, and the notification is the moment the
 habit happens.
 
+**Built for Android and the Seeker.** Solana Mobile's Seeker is an Android phone, so Stash is an
+Android app first, not a website in a wrapper.
+
+- **Keys stay in the wallet.** Every signature goes through Mobile Wallet Adapter. On a Seeker that
+  means Seed Vault signs, and Stash never holds a key.
+- **Two home screen widgets** (wide and 2×2). They show what you've stashed and turn orange when a
+  payment is waiting, so the habit doesn't need the app open.
+- **The UI thread does the animation, the JS thread does the chain.** Sheets that grow out of the
+  button you tapped, the drifting splat and the count-up all run as Reanimated worklets; the React
+  Compiler memoises every screen component.
+- **The release APK is arm64-v8a only**, the Seeker's architecture, with the Hermes engine.
+
+**What a refresh costs.** The home screen re-reads the chain every 15 seconds while it's open. On
+28 Nov 2026 that loop was rewritten so it doesn't pay twice for anything the chain can't change:
+
+| Each 15-second poll | RPC calls | Data downloaded |
+| :--- | ---: | ---: |
+| Before | 6 | 16.1 KB |
+| After | 2 | 1.7 KB |
+
+Measured on devnet for the same wallet with `npx tsx scripts/bench-rpc.mts` in `apps/mobile`. What
+changed:
+
+- A confirmed transaction never changes, so each payment is downloaded and parsed once
+  (`lib/payments.ts`). Before, the same 15 transactions came down every poll, and public devnet
+  answered that with HTTP 429.
+- Wallet USDC, stashed USDC and SOL for fees come back in one `getMultipleAccountsInfo`
+  (`readBalances` in `lib/stash.ts`) instead of three calls.
+- A receipt is never closed, so a payment seen as stashed is never asked about again, and each
+  receipt address is derived once.
+- Polling stops when the app leaves the screen (`components/app-providers.tsx`). The widget keeps
+  Android's 30-minute schedule and draws its last saved copy before it touches the network.
+
+**Why this only works on Solana.** Stashing a $0.40 slice is only worth doing if the fee is a
+rounding error. On Solana a stash costs 5,500 lamports in network fees, it works on a Sunday, and the
+wallet that signs it can live in the phone's own secure hardware.
+
 **Web, on devnet** ([stash-drab-gamma.vercel.app/app](https://stash-drab-gamma.vercel.app/app)).
 The same client code in a browser, with any Wallet Standard wallet. "Send me a test payment" makes
 a test client pay you $2 of devnet USDC (and a little SOL for fees), so you can try the full loop in

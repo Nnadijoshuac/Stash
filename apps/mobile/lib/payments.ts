@@ -41,15 +41,29 @@ export function incoming(tx: ParsedTransactionWithMeta, owner: string): Payment 
   }
 }
 
+// A confirmed transaction never changes, so each one is downloaded and parsed
+// once. After the first load, a 15-second poll costs one small call (the
+// signature list) unless something new has landed.
+const parsed = new Map<string, Payment | null>()
+
 /** Recent payments, newest first. */
 export async function listPayments(connection: Connection, owner: PublicKey, limit = 15): Promise<Payment[]> {
   const sigs = await connection.getSignaturesForAddress(usdcAccount(owner), { limit }, 'confirmed')
   const ok = sigs.filter((s) => !s.err).map((s) => s.signature)
-  if (ok.length === 0) return []
-  const txs = await connection.getParsedTransactions(ok, { maxSupportedTransactionVersion: 0, commitment: 'confirmed' })
   const me = owner.toBase58()
-  return txs.flatMap((tx) => {
-    const p = tx ? incoming(tx, me) : null
+  const fresh = ok.filter((s) => !parsed.has(me + s))
+  if (fresh.length > 0) {
+    const txs = await connection.getParsedTransactions(fresh, {
+      maxSupportedTransactionVersion: 0,
+      commitment: 'confirmed',
+    })
+    fresh.forEach((s, i) => {
+      // A null means the RPC node hasn't got it yet: leave it out of the cache and try again next poll.
+      if (txs[i]) parsed.set(me + s, incoming(txs[i]!, me))
+    })
+  }
+  return ok.flatMap((s) => {
+    const p = parsed.get(me + s)
     return p ? [p] : []
   })
 }
