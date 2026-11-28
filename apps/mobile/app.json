@@ -39,7 +39,7 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#0b1222"
+          "backgroundColor": "#fbfbfd"
         }
       ],
       "expo-status-bar",
@@ -49,11 +49,46 @@
         {
           "color": "#ff5a1f"
         }
+      ],
+      [
+        "react-native-android-widget",
+        {
+          "fonts": [
+            "./assets/fonts/Inter_300Light.ttf",
+            "./assets/fonts/Inter_400Regular.ttf",
+            "./assets/fonts/Inter_500Medium.ttf"
+          ],
+          "widgets": [
+            {
+              "name": "Stash",
+              "label": "Stash",
+              "description": "What you have stashed, and the next payment to stash.",
+              "minWidth": "250dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "StashSmall",
+              "label": "Stash (small)",
+              "description": "What you have stashed, inside the splat.",
+              "minWidth": "110dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 2,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            }
+          ]
+        }
       ]
     ],
     "experiments": {
       "reactCompiler": true,
       "typedRoutes": true
-    }
+    },
+    "backgroundColor": "#fbfbfd"
   }
 }
