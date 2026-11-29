@@ -10,6 +10,7 @@ import {
   Inter_600SemiBold,
 } from '@expo-google-fonts/inter'
 import { useEffect } from 'react'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import 'react-native-reanimated'
 import { AppProviders } from '@/components/app-providers'
 import { colors } from '@/constants/theme'
@@ -26,11 +27,13 @@ export default function RootLayout() {
   }, [loaded])
   if (!loaded) return null
   return (
-    <AppProviders>
-      <Stack screenOptions={{ contentStyle: { backgroundColor: colors.bg } }}>
-        <Stack.Screen name="index" options={{ headerShown: false }} />
-      </Stack>
-      <StatusBar style="dark" />
-    </AppProviders>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <AppProviders>
+        <Stack screenOptions={{ contentStyle: { backgroundColor: colors.bg } }}>
+          <Stack.Screen name="index" options={{ headerShown: false }} />
+        </Stack>
+        <StatusBar style="dark" />
+      </AppProviders>
+    </GestureHandlerRootView>
   )
 }

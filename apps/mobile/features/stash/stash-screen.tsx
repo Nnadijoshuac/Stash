@@ -252,6 +252,8 @@ function Home({ owner }: { owner: PublicKey }) {
     <View style={{ flex: 1 }}>
       <ScrollView
         contentContainerStyle={s.homeScroll}
+        // Only scrolls when the activity list is longer than the screen.
+        overScrollMode="never"
         refreshControl={
           <RefreshControl
             refreshing={balances.isRefetching && !balances.isLoading}
@@ -756,7 +758,7 @@ const s = StyleSheet.create({
   fine: { fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: colors.muted, textAlign: 'center' },
 
   // Home
-  homeScroll: { paddingHorizontal: 20, paddingBottom: 120 },
+  homeScroll: { paddingHorizontal: 20, paddingBottom: 32 },
   topBar: { flexDirection: 'row', alignItems: 'center', paddingTop: 8 },
   accountPill: {
     flexDirection: 'row',
@@ -806,7 +808,8 @@ const s = StyleSheet.create({
   bannerLink: { fontFamily: font.medium, fontSize: 13, color: colors.orange },
 
   payCard: { backgroundColor: colors.navy, borderRadius: 32, padding: 24, marginBottom: 12, overflow: 'hidden' },
-  drift: { position: 'absolute', width: 260, height: 247, right: -120, top: -110, opacity: 0.4 },
+  // Tucked into the top-right corner, clear of the title on narrow phones too.
+  drift: { position: 'absolute', width: 150, height: 143, right: -58, top: -86, opacity: 0.4 },
   payEyebrow: { fontFamily: font.regular, fontSize: 15, color: colors.onNavyMuted, letterSpacing: -0.3 },
   payTitle: { fontFamily: font.light, fontSize: 32, letterSpacing: -1.2, color: colors.onNavy, marginTop: 4 },
   payAmount: { fontFamily: font.light, fontSize: 48, letterSpacing: -1.9, color: colors.onNavy, marginTop: 2 },
