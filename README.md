@@ -353,6 +353,9 @@ devnet SOL). Android: see [apps/mobile/README.md](apps/mobile/README.md).
 | $100 of a $500 payment recorded | `5QiYpMLEPUW6k77fbBB5yK7Jrp4Esfk37fBrraWCGA8ZSo7TivCfUuXqcX5nG2sF9AoWZXnJUzzc3kPrGDSMb5tu` |
 | Same payment again, a wrong amount, an unverified stock | refused: receipt in use, 6006, 6002 |
 | Phone and web client: test payment of $2 detected, rule saved, $0.40 stashed with receipt, second stash refused, moved back | stash `2o8ixi1iT6cHYqVcy1vwFUrS2WRSSkNdgoVPW2LCuf9PgPogM5r8QLmEQjyDFjYo6QQTUb9EajQZWwfVSmZouMfT` |
+| The release APK on an Android phone (OPPO CPH2159), Solflare on devnet through Mobile Wallet Adapter, 29 Nov: rule saved | `4ULbv66GcdQkaMQZNkq8rxf7kjV9zuyvP7aSPT3c7bYXUVXPJESpn8pRGsdM6JxnxjijSuLcaJQK4JXCTUCgdaav` |
+| Same phone: a $2 payment arrived and the app offered to stash $0.40 | `4r52wTYNeVffrzYxZu7KJmZN4nSguYg62ykQpZRJobSBzXLFFaU9PuuvCdXDgJzfrrYBGwNgwAgu3YdnSbKNMmvj` |
+| Same phone: $0.40 stashed with its receipt, one tap, signed in Solflare; the home screen widget then showed $0.40 | `4cSmPo6an5tpT35J5KFXUspkchwx3je6LZhfKDTd6HwZWEqWdH8jPxmn1W2tRAbYzdCmtTtFvDo7gYrjK8QLy3Wd` |
 
 **Observed on a local mainnet fork** (surfpool 1.5.0, real Jupiter routes, fake balances)
 
