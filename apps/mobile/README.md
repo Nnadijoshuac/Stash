@@ -52,6 +52,9 @@ Built for Android phones and the Seeker. What each 15-second refresh costs, meas
 payment, the rule, a stash with its receipt, a refused second stash, and the move back. It needs
 `keys/demo-payer.json` (devnet only) with devnet USDC.
 
+`npx tsx scripts/pay-devnet.mts <wallet address>` plays the client: it pays that wallet $2 of devnet
+USDC (and a little SOL for fees), so the phone shows "You got paid". Same key file.
+
 `web/` is the same client in a browser; `tools/build-demo.mjs` bundles it into the live site's `/app`.
 
 ## Build
